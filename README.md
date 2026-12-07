@@ -281,6 +281,7 @@ DB schema 自动迁移，数据零丢失。
 |---|---|---|
 | `WANGUI_ADMIN_PASS` | ✓ | 管理员后台登录密码，16+ 位随机字符 |
 | `WANGUI_MASTER_KEY` | ✓ | AES-256 主密钥，`openssl rand -hex 32`；**丢了不可恢复，必须备份** |
+| `WANGUI_EGRESS_PROXY` | 可选 | 学校接口的代理出口（`http://` 或 `socks5://`，多个用逗号分隔）。先直连（IPv4 优先，不通立刻换 IPv6），不通再走代理；见 [`ubuntu.md`](./ubuntu.md) §10.1 |
 | `TZ` | docker compose 已默认 | `Asia/Shanghai`，scheduler 用国内时区 |
 
 ---
@@ -375,6 +376,7 @@ docker compose start
 |---|---|
 | 容器启动后立即退出 | `docker compose logs` 看；多半 `.env` 没填或 `WANGUI_MASTER_KEY` 不是 64 字符 hex |
 | 浏览器打开 502 | 1Panel 反代目标 `http://127.0.0.1:5555` 错或容器没起 |
+| 日志里「签到规则获取失败 … timeout」 | 服务器连不上学校接口：学校域名的 IPv4 是校园内网地址，校外只能走 IPv6。给服务器开 IPv6，或配置 `WANGUI_EGRESS_PROXY`，见 [`ubuntu.md`](./ubuntu.md) §10.1 |
 | 朋友激活点「下一步」报「邀请码不存在」 | 邀请码拼错 / 已禁用 / 已被他人激活（不是他自己原激活码） |
 | 朋友 step 2 粘链接报「学校 OAuth 兑换失败」 | 本轮回调已提交或过期（同一 code 只能换一次 token），重新生成授权链接并在电脑微信授权 |
 | 朋友 22:00 没签 | admin 「监控看板」搜他看分类 + 学校状态 chip：多半 token 过期 / 没绑宿舍楼 / 不在 signDays / 学校标了请假 |

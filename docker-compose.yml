@@ -18,3 +18,12 @@ services:
       # docker compose refuse to start if either is missing.
       WANGUI_ADMIN_PASS: ${WANGUI_ADMIN_PASS:?WANGUI_ADMIN_PASS must be set in .env}
       WANGUI_MASTER_KEY: ${WANGUI_MASTER_KEY:?WANGUI_MASTER_KEY must be set in .env}
+      # Optional egress proxies for the school API (see .env.example and
+      # ubuntu.md §10.1). Empty = direct only: IPv4 first, then IPv6.
+      WANGUI_EGRESS_PROXY: ${WANGUI_EGRESS_PROXY:-}
+
+# Give the container IPv6 so the direct route can reach the school over IPv6
+# when the host has it. Needs Docker Engine 27+ (auto ULA subnet + NAT).
+networks:
+  default:
+    enable_ipv6: true

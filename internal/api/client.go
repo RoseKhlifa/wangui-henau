@@ -25,13 +25,14 @@ type Client struct {
 	HTTP    *http.Client
 }
 
-// New creates a new client with sane defaults.
+// New creates a new client with sane defaults. Connections follow the routes
+// set by ConfigureEgress.
 func New(token string) *Client {
 	return &Client{
 		BaseURL: BaseURL,
 		Token:   token,
 		UA:      DefaultUA,
-		HTTP:    &http.Client{Timeout: 15 * time.Second},
+		HTTP:    &http.Client{Timeout: 15 * time.Second, Transport: transport.Load()},
 	}
 }
 

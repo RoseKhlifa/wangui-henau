@@ -50,6 +50,10 @@ Environment:
   WANGUI_MASTER_KEY  Hex-encoded 32-byte AES key (encrypts user tokens).
                      If unset, a key is generated at <data>/master.key (dev only).
   WANGUI_ADMIN_PASS  Plain-text admin password. If unset, admin panel is disabled.
+  WANGUI_EGRESS_PROXY
+                     Optional egress proxies for the school API, comma-separated
+                     (http://user:pass@host:port or socks5://...). wangui connects
+                     directly first (IPv4, then IPv6) and falls back to them in order.
 `
 
 func main() {
@@ -117,6 +121,9 @@ func runBackupNow(dataDir string) error {
 
 func runServe(addr, dataDir string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := configureEgress(logger); err != nil {
+		return err
+	}
 
 	crypto, err := store.LoadCrypto(filepath.Join(dataDir, "master.key"))
 	if err != nil {
@@ -188,6 +195,17 @@ func exit(err error) {
 	}
 }
 
+// configureEgress applies WANGUI_EGRESS_PROXY before any school API client
+// is created.
+func configureEgress(logger *slog.Logger) error {
+	routes, err := api.ConfigureEgress(os.Getenv(api.EgressProxyEnv), logger)
+	if err != nil {
+		return fmt.Errorf("%s: %w", api.EgressProxyEnv, err)
+	}
+	logger.Info("school API egress", "routes", strings.Join(routes, " -> "))
+	return nil
+}
+
 // setupLogger returns a slog.Logger that writes to both stdout and the configured file.
 func setupLogger(cfg *config.Config) (*slog.Logger, func(), error) {
 	level := slog.LevelInfo
@@ -215,6 +233,10 @@ func mustLoad(path string) (*config.Config, *slog.Logger, func(), error) {
 	}
 	logger, closer, err := setupLogger(cfg)
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := configureEgress(logger); err != nil {
+		closer()
 		return nil, nil, nil, err
 	}
 	return cfg, logger, closer, nil

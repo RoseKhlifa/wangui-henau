@@ -310,6 +310,8 @@ docker compose logs -f         # 看新容器是否正常启动
 
 DB schema 是 idempotent ALTER TABLE 模式，新版本自动迁移老 DB，**数据零丢失**。
 
+> 从 `docker-compose.yml` 还没开 IPv6 的旧版本升级时，容器网络需要重建：先 `docker compose build`，再 `docker compose down && docker compose up -d`（`down` 不带 `-v`，数据在 `./data`，不受影响）。
+
 清理旧镜像（可选，释放磁盘）：
 
 ```bash
@@ -337,6 +339,82 @@ docker image prune -f
 | 测试邮件发不出 | admin 「系统设置」看 toast 报错；常见：Gmail 未开两步验证 / 用了登录密码而非 App Password / 587 误填 465 |
 | 自动签到没收到邮件 | 用户在 `/settings` 填了邮箱且打开「邮件通知」开关？SMTP 总开关是否打开？`sign-now` **不**发邮件（设计如此），等当晚 22:00 |
 | 想从备份恢复 | `docker compose stop wangui`<br>`cp /root/wangui/data/backups/wangui-XXX.db /root/wangui/data/wangui.db`<br>`docker compose start wangui` |
+| 日志里「签到规则获取失败 … timeout」 | 服务器连不上学校接口，见 §10.1 |
+
+### 10.1 学校接口连不上（服务器没有 IPv6）
+
+学校接口域名的 IPv4 记录是校园内网地址，校外只能通过 IPv6 访问。服务器没有 IPv6 时，日志里会出现 `签到规则获取失败 … connect xhbcs.henau.edu.cn:443: direct: … i/o timeout`。
+
+wangui 连学校的顺序：
+
+1. 直连，IPv4 优先；IPv4 300 毫秒内没连上，就同时试 IPv6。
+2. 直连 1 秒内没连上或已经失败，依次试 `WANGUI_EGRESS_PROXY` 里的代理出口。
+3. 哪条路线连上了，之后 10 分钟优先用它；它失败时马上换其他路线。
+
+先在服务器上确认有没有 IPv6：
+
+```bash
+curl -6 -sS -o /dev/null -w '%{http_code}\n' https://xhbcs.henau.edu.cn/   # 输出 200 说明服务器 IPv6 可用
+```
+
+**服务器有 IPv6**：不用配代理。`docker-compose.yml` 已经给容器网络开了 IPv6（需要 Docker Engine 27+），直连会自动走 IPv6。
+
+**服务器没有 IPv6**：找一台有 IPv6、并且上面那条 `curl -6` 返回 200 的机器做代理出口。下面以 tinyproxy 为例，示例地址都是虚构的：出口机 `203.0.113.10`，wangui 服务器 `198.51.100.7`。
+
+在出口机上（root）：
+
+```bash
+apt install -y tinyproxy
+openssl rand -hex 16    # 生成代理密码，记下来，下面两处要用
+printf '%s\n' '^xhbcs\.henau\.edu\.cn$' > /etc/tinyproxy/wangui-filter
+cp /etc/tinyproxy/tinyproxy.conf /etc/tinyproxy/tinyproxy.conf.dist
+nano /etc/tinyproxy/tinyproxy.conf
+```
+
+把配置整个换成下面这些，再把 `Allow` 的地址和 `BasicAuth` 的密码换成你自己的。tinyproxy 只认整行注释，别在配置行末尾加 `#` 注释，否则启动时报 `Syntax error`：
+
+```
+User tinyproxy
+Group tinyproxy
+Port 18888
+Timeout 600
+LogFile "/var/log/tinyproxy/tinyproxy.log"
+LogLevel Notice
+MaxClients 50
+# 只允许本机和 wangui 服务器连接
+Allow 127.0.0.1
+Allow 198.51.100.7
+# 用户名 wangui，密码用上面生成的那串
+BasicAuth wangui 换成你的代理密码
+# 只允许 HTTPS，并且只放行学校域名
+ConnectPort 443
+Filter "/etc/tinyproxy/wangui-filter"
+FilterExtended On
+FilterDefaultDeny Yes
+DisableViaHeader Yes
+```
+
+```bash
+chown root:tinyproxy /etc/tinyproxy/tinyproxy.conf && chmod 640 /etc/tinyproxy/tinyproxy.conf
+mkdir -p /etc/systemd/system/tinyproxy.service.d
+printf '[Service]\nRestart=always\nRestartSec=3\n' > /etc/systemd/system/tinyproxy.service.d/restart.conf
+systemctl daemon-reload && systemctl enable tinyproxy && systemctl restart tinyproxy
+```
+
+云厂商的防火墙 / 安全组放行 TCP 18888，来源最好只填 wangui 服务器的 IP。然后在 **wangui 服务器**上验证并启用：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -x 'http://wangui:密码@203.0.113.10:18888' https://xhbcs.henau.edu.cn/   # 应输出 200
+
+cd /root/wangui
+echo 'WANGUI_EGRESS_PROXY=http://wangui:密码@203.0.113.10:18888' >> .env
+docker compose up -d
+docker compose logs wangui | grep egress
+```
+
+日志里先出现 `school API egress routes="direct -> proxy http://wangui:xxxxx@…"`；第一次请求学校后，会出现 `egress route selected … route="proxy …"`。
+
+出口机只转发 HTTPS 隧道：Token 和签到内容是端到端加密的，出口机看不到。别的代理商的 `http://` 或 `socks5://` 出口也可以直接填进 `WANGUI_EGRESS_PROXY`，前提是它的出口能连上学校的 IPv6。
 
 ---
 
